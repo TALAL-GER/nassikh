@@ -1,8 +1,13 @@
 package com.nassikh.app
 
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -10,16 +15,21 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -42,24 +52,9 @@ fun MainScreen() {
         topBar = { TopAppBar(title = { Text("ناسخ - قاعدة المعرفة") }) },
         bottomBar = {
             NavigationBar {
-                NavigationBarItem(
-                    selected = selectedTab == 0,
-                    onClick = { selectedTab = 0 },
-                    icon = { Icon(Icons.Default.Search, contentDescription = null) },
-                    label = { Text("البحث") }
-                )
-                NavigationBarItem(
-                    selected = selectedTab == 1,
-                    onClick = { selectedTab = 1 },
-                    icon = { Icon(Icons.Default.Add, contentDescription = null) },
-                    label = { Text("إضافة") }
-                )
-                NavigationBarItem(
-                    selected = selectedTab == 2,
-                    onClick = { selectedTab = 2 },
-                    icon = { Icon(Icons.Default.Settings, contentDescription = null) },
-                    label = { Text("الضبط") }
-                )
+                NavigationBarItem(selected = selectedTab == 0, onClick = { selectedTab = 0 }, icon = { Icon(Icons.Default.Search, contentDescription = null) }, label = { Text("البحث") })
+                NavigationBarItem(selected = selectedTab == 1, onClick = { selectedTab = 1 }, icon = { Icon(Icons.Default.Add, contentDescription = null) }, label = { Text("إضافة") })
+                NavigationBarItem(selected = selectedTab == 2, onClick = { selectedTab = 2 }, icon = { Icon(Icons.Default.Settings, contentDescription = null) }, label = { Text("الضبط") })
             }
         }
     ) { padding ->
@@ -74,6 +69,7 @@ fun MainScreen() {
 }
 
 // ═══════════════════════════ شاشة البحث ═══════════════════════════
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SearchScreen() {
     val context = LocalContext.current
@@ -81,6 +77,9 @@ fun SearchScreen() {
     var query by remember { mutableStateOf("") }
     var results by remember { mutableStateOf<List<Map<String, String>>>(emptyList()) }
     var isLoading by remember { mutableStateOf(false) }
+    
+    // حالة نافذة العرض الكامل
+    var selectedDoc by remember { mutableStateOf<Map<String, String>?>(null) }
 
     Column(Modifier.fillMaxSize().padding(16.dp)) {
         OutlinedTextField(
@@ -90,14 +89,10 @@ fun SearchScreen() {
                 if (it.length > 2) {
                     isLoading = true
                     scope.launch {
-                        results = withContext(Dispatchers.IO) {
-                            PythonBridge.search(context, it)
-                        }
+                        results = withContext(Dispatchers.IO) { PythonBridge.search(context, it) }
                         isLoading = false
                     }
-                } else {
-                    results = emptyList()
-                }
+                } else { results = emptyList() }
             },
             label = { Text("ابحث في قاعدة المعرفة...") },
             modifier = Modifier.fillMaxWidth()
@@ -110,12 +105,52 @@ fun SearchScreen() {
         } else {
             LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(results) { res ->
-                    Card(Modifier.fillMaxWidth()) {
+                    Card(
+                        Modifier.fillMaxWidth().clickable {
+                            // عند الضغط، نجلب النص كاملاً
+                            scope.launch {
+                                val fullDoc = withContext(Dispatchers.IO) {
+                                    PythonBridge.getFullDocument(context, res["id"] ?: "")
+                                }
+                                if (fullDoc.isNotEmpty()) {
+                                    selectedDoc = fullDoc
+                                }
+                            }
+                        }
+                    ) {
                         Column(Modifier.padding(12.dp)) {
                             Text(res["title"] ?: "", style = MaterialTheme.typography.titleMedium)
                             Spacer(Modifier.height(4.dp))
                             Text(res["snippet"] ?: "", style = MaterialTheme.typography.bodyMedium, maxLines = 3, overflow = TextOverflow.Ellipsis)
                         }
+                    }
+                }
+            }
+        }
+    }
+
+    // النافذة المنبثقة لعرض النص الكامل
+    if (selectedDoc != null) {
+        ModalBottomSheet(onDismissRequest = { selectedDoc = null }) {
+            Column(Modifier.padding(16.dp).fillMaxHeight(0.8f)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text(selectedDoc!!["title"] ?: "", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                    IconButton(onClick = {
+                        val sendIntent = Intent().apply {
+                            action = Intent.ACTION_SEND
+                            putExtra(Intent.EXTRA_TEXT, selectedDoc!!["content"])
+                            type = "text/plain"
+                        }
+                        context.startActivity(Intent.createChooser(sendIntent, "مشاركة النص"))
+                    }) {
+                        Icon(Icons.Default.Share, contentDescription = "مشاركة")
+                    }
+                }
+                Text("المجلد: ${selectedDoc!!["folder_name"]}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                Spacer(Modifier.height(16.dp))
+                LazyColumn {
+                    item {
+                        Text(selectedDoc!!["content"] ?: "", style = MaterialTheme.typography.bodyLarge)
                     }
                 }
             }
@@ -134,17 +169,60 @@ fun AddScreen() {
     var selectedFolderId by remember { mutableStateOf<Int?>(null) }
     var expanded by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("") }
+    val clipboard = LocalClipboardManager.current
+
+    // منتقي الملفات
+    val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
+        if (uri != null) {
+            status = "جارٍ استخراج النص..."
+            scope.launch {
+                val extractedText = withContext(Dispatchers.IO) {
+                    try {
+                        val inputStream = context.contentResolver.openInputStream(uri)
+                        val tempFile = File(context.cacheDir, "upload.tmp")
+                        tempFile.outputStream().use { inputStream?.copyTo(it) }
+                        val result = PythonBridge.extractTextFromFile(context, tempFile.absolutePath)
+                        tempFile.delete()
+                        result
+                    } catch (e: Exception) { "" }
+                }
+                if (extractedText.isNotEmpty()) {
+                    text = extractedText
+                    status = "✓ تم استخراج النص"
+                } else {
+                    status = "✗ فشل استخراج النص (جرب ملف نصي أو Word)"
+                }
+            }
+        }
+    }
 
     LaunchedEffect(Unit) {
         folders = withContext(Dispatchers.IO) { PythonBridge.getFolders(context) }
     }
 
     Column(Modifier.fillMaxSize().padding(16.dp)) {
+        // أزرار الرفع واللصق
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = { filePicker.launch("*/*") }, modifier = Modifier.weight(1f)) {
+                Icon(Icons.Default.UploadFile, contentDescription = null)
+                Spacer(Modifier.width(4.dp))
+                Text("رفع ملف")
+            }
+            Button(onClick = {
+                val clip = clipboard.getText()
+                if (clip != null) text = clip.text
+            }, modifier = Modifier.weight(1f)) {
+                Text("لصق من الحافظة")
+            }
+        }
+
+        Spacer(Modifier.height(16.dp))
+
         OutlinedTextField(
             value = text,
             onValueChange = { text = it },
-            label = { Text("الصق النص هنا...") },
-            modifier = Modifier.fillMaxWidth().height(200.dp)
+            label = { Text("النص هنا...") },
+            modifier = Modifier.fillMaxWidth().weight(1f)
         )
         
         Spacer(Modifier.height(16.dp))
@@ -162,10 +240,7 @@ fun AddScreen() {
                 folders.forEach { folder ->
                     DropdownMenuItem(
                         text = { Text(folder["name"].toString()) },
-                        onClick = {
-                            selectedFolderId = folder["id"] as Int
-                            expanded = false
-                        }
+                        onClick = { selectedFolderId = folder["id"] as Int; expanded = false }
                     )
                 }
             }
@@ -177,24 +252,15 @@ fun AddScreen() {
             onClick = {
                 if (text.isNotBlank() && selectedFolderId != null) {
                     scope.launch {
-                        val ok = withContext(Dispatchers.IO) {
-                            PythonBridge.addText(context, text, selectedFolderId!!)
-                        }
-                        if (ok) {
-                            status = "✓ تم الحفظ"
-                            text = ""
-                        } else {
-                            status = "✗ فشل الحفظ"
-                        }
+                        val ok = withContext(Dispatchers.IO) { PythonBridge.addText(context, text, selectedFolderId!!) }
+                        if (ok) { status = "✓ تم الحفظ"; text = "" } else { status = "✗ فشل الحفظ" }
                     }
-                } else {
-                    status = "أدخل نصاً واختر مجلداً"
-                }
+                } else { status = "أدخل نصاً واختر مجلداً" }
             },
             modifier = Modifier.fillMaxWidth()
         ) { Text("حفظ في قاعدة البيانات") }
         
-        Text(status, Modifier.align(Alignment.CenterHorizontally).padding(top = 8.dp))
+        Text(status, Modifier.align(Alignment.CenterHorizontally).padding(top = 8.dp), color = MaterialTheme.colorScheme.primary)
     }
 }
 
@@ -206,42 +272,25 @@ fun SettingsScreen() {
     var folders by remember { mutableStateOf<List<Map<String, Any>>>(emptyList()) }
     var newFolderName by remember { mutableStateOf("") }
 
-    fun loadFolders() {
-        scope.launch {
-            folders = withContext(Dispatchers.IO) { PythonBridge.getFolders(context) }
-        }
-    }
-
+    fun loadFolders() { scope.launch { folders = withContext(Dispatchers.IO) { PythonBridge.getFolders(context) } } }
     LaunchedEffect(Unit) { loadFolders() }
 
     Column(Modifier.fillMaxSize().padding(16.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(
-                value = newFolderName,
-                onValueChange = { newFolderName = it },
-                label = { Text("اسم مجلد جديد") },
-                modifier = Modifier.weight(1f)
-            )
+            OutlinedTextField(value = newFolderName, onValueChange = { newFolderName = it }, label = { Text("مجلد جديد") }, modifier = Modifier.weight(1f))
             Spacer(Modifier.width(8.dp))
             Button(onClick = {
                 if (newFolderName.isNotBlank()) {
                     scope.launch {
                         withContext(Dispatchers.IO) { PythonBridge.addFolder(context, newFolderName) }
-                        newFolderName = ""
-                        loadFolders()
+                        newFolderName = ""; loadFolders()
                     }
                 }
             }) { Text("إضافة") }
         }
-        
         Spacer(Modifier.height(16.dp))
-        
         LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(folders) { folder ->
-                Card(Modifier.fillMaxWidth()) {
-                    Text(folder["name"].toString(), Modifier.padding(16.dp))
-                }
-            }
+            items(folders) { folder -> Card(Modifier.fillMaxWidth()) { Text(folder["name"].toString(), Modifier.padding(16.dp)) } }
         }
     }
 }

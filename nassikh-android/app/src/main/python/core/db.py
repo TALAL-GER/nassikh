@@ -77,33 +77,22 @@ def delete_folder(db, folder_id):
 
 # --- إدارة النصوص ---
 def add_document(db, folder_id, content, source="manual", title=None):
-    import hashlib
     content = content.strip()
-    if not content: 
-        return None
-        
-    # حساب بصمة النص (SHA-256)
-    sha256_hash = hashlib.sha256(content.encode('utf-8')).hexdigest()
+    if not content: return "empty"
     
-    # التحقق من التكرار
-    existing = db.execute("SELECT id FROM documents WHERE sha256 = ?", (sha256_hash,)).fetchone()
-    if existing:
-        print(f"⚠ النص موجود مسبقاً (رقم {existing[0]}) — تم تجاهل التكرار.")
-        return None # أو يمكنك إرجاع existing[0] إذا أردت الإشارة إلى النسخة القديمة
+    # كشف التكرار في نفس المجلد
+    cur = db.execute("SELECT id FROM documents WHERE folder_id=? AND content=?", (folder_id, content))
+    if cur.fetchone(): return "duplicate"
     
     if not title:
         title = " ".join(content.split())[:50] + "..."
     
-    try:
-        cur = db.execute(
-            "INSERT INTO documents(folder_id, title, content, sha256, source, created_at) VALUES(?,?,?,?,?,?)",
-            (folder_id, title, content, sha256_hash, source, _now())
-        )
-        db.commit()
-        return cur.lastrowid
-    except sqlite3.IntegrityError:
-        # في حال حدوث تعارض نادر جداً
-        return None
+    cur = db.execute(
+        "INSERT INTO documents(folder_id, title, content, source, created_at) VALUES(?,?,?,?,?)",
+        (folder_id, title, content, source, _now())
+    )
+    db.commit()
+    return str(cur.lastrowid)
 
 def get_document(db, doc_id):
     r = db.execute("SELECT id, folder_id, title, content, source, created_at FROM documents WHERE id=?", (doc_id,)).fetchone()
