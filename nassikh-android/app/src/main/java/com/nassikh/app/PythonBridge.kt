@@ -1,0 +1,69 @@
+package com.nassikh.app
+
+import android.content.Context
+import com.chaquo.python.PyObject
+import com.chaquo.python.Python
+import com.chaquo.python.android.AndroidPlatform
+import java.io.File
+
+object PythonBridge {
+    fun init(context: Context) {
+        if (!Python.isStarted()) {
+            Python.start(AndroidPlatform(context))
+        }
+    }
+
+    private fun getDbPath(context: Context): String {
+        return File(context.filesDir, "knowledge.db").absolutePath
+    }
+
+    fun getFolders(context: Context): List<Map<String, Any>> {
+        val py = Python.getInstance()
+        val dbModule = py.getModule("core.db")
+        val db = dbModule.callAttr("open_db", getDbPath(context))
+        
+        val folders = dbModule.callAttr("list_folders", db).asList()
+        return folders.map { 
+            val map = it.asMap()
+            mapOf(
+                "id" to (map["id"]?.toInt() ?: 0),
+                "name" to (map["name"]?.toString() ?: "")
+            )
+        }
+    }
+
+    fun addFolder(context: Context, name: String): Boolean {
+        val py = Python.getInstance()
+        val dbModule = py.getModule("core.db")
+        val db = dbModule.callAttr("open_db", getDbPath(context))
+        val result = dbModule.callAttr("create_folder", db, name)
+        return result != null && result.toString() != "None"
+    }
+
+    fun addText(context: Context, text: String, folderId: Int, source: String = "android"): Boolean {
+        val py = Python.getInstance()
+        val dbModule = py.getModule("core.db")
+        val db = dbModule.callAttr("open_db", getDbPath(context))
+        val result = dbModule.callAttr("add_document", db, folderId, text, source)
+        return result != null && result.toString() != "None"
+    }
+
+    fun search(context: Context, query: String): List<Map<String, String>> {
+        val py = Python.getInstance()
+        val dbModule = py.getModule("core.db")
+        val db = dbModule.callAttr("open_db", getDbPath(context))
+        
+        // نستخدم محرك البحث الهجين
+        val hybridModule = py.getModule("core.hybrid")
+        val results = hybridModule.callAttr("search_hybrid", db, query).asList()
+        
+        return results.map { 
+            val map = it.asMap()
+            mapOf(
+                "id" to (map["id"]?.toString() ?: ""),
+                "title" to (map["title"]?.toString() ?: ""),
+                "snippet" to (map["snippet"]?.toString() ?: "")
+            )
+        }
+    }
+}
