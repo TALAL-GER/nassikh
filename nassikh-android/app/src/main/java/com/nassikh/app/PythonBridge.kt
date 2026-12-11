@@ -1,6 +1,7 @@
 package com.nassikh.app
 
 import android.content.Context
+import com.chaquo.python.PyObject
 import com.chaquo.python.Python
 import com.chaquo.python.android.AndroidPlatform
 import java.io.File
@@ -22,11 +23,13 @@ object PythonBridge {
         val db = dbModule.callAttr("open_db", getDbPath(context))
         
         val folders = dbModule.callAttr("list_folders", db).asList()
-        return folders.map { 
-            val map = it.asMap()
+        return folders.map { obj ->
+            // Chaquopy يعيد PyObject، نحوله إلى Map<PyObject, PyObject>
+            val map = obj.asMap()
+            // ثم نستخرج القيم بمفاتيح نصية صريحة
             mapOf(
-                "id" to (map["id"]?.toInt() ?: 0),
-                "name" to (map["name"]?.toString() ?: "")
+                "id" to (map[PyObject.fromJava("id")]?.toInt() ?: 0),
+                "name" to (map[PyObject.fromJava("name")]?.toString() ?: "")
             )
         }
     }
@@ -52,16 +55,15 @@ object PythonBridge {
         val dbModule = py.getModule("core.db")
         val db = dbModule.callAttr("open_db", getDbPath(context))
         
-        // نستخدم محرك البحث الهجين
         val hybridModule = py.getModule("core.hybrid")
         val results = hybridModule.callAttr("search_hybrid", db, query).asList()
         
-        return results.map { 
-            val map = it.asMap()
+        return results.map { obj ->
+            val map = obj.asMap()
             mapOf(
-                "id" to (map["id"]?.toString() ?: ""),
-                "title" to (map["title"]?.toString() ?: ""),
-                "snippet" to (map["snippet"]?.toString() ?: "")
+                "id" to (map[PyObject.fromJava("id")]?.toString() ?: ""),
+                "title" to (map[PyObject.fromJava("title")]?.toString() ?: ""),
+                "snippet" to (map[PyObject.fromJava("snippet")]?.toString() ?: "")
             )
         }
     }
