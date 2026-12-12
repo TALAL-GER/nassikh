@@ -28,5 +28,12 @@ object PythonBridge {
     }
     fun updateDocument(context: Context, docId: String, text: String, title: String): String = Python.getInstance().getModule("core.api").callAttr("update_text", db(context), docId.toInt(), text, title).toString()
     fun deleteDocument(context: Context, docId: String): Boolean = Python.getInstance().getModule("core.api").callAttr("remove_document", db(context), docId.toInt()).toString() == "True"
+    fun exportLibrary(context: Context): String = Python.getInstance().getModule("core.api").callAttr("export_library", db(context)).toString()
+
+    fun importLibrary(context: Context, backupText: String): String {
+        val result = Python.getInstance().getModule("core.api").callAttr("import_library", db(context), backupText)
+        return result.toString()
+    }
+
     fun extractTextFromFile(context: Context, filePath: String): String = Python.getInstance().getModule("core.ingest").callAttr("from_any", filePath).toString()
 }

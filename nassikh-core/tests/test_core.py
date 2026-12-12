@@ -33,3 +33,15 @@ def test_plain_ingest(tmp_path):
     path.write_text("نص عربي واضح", encoding="utf-8")
     assert from_any(path) == "نص عربي واضح"
     assert from_any(tmp_path / "scan.pdf") == ""
+
+
+def test_backup_roundtrip(tmp_path):
+    from core.api import export_library, import_library
+    db = open_db(tmp_path / "knowledge.db")
+    folder = create_folder(db, "قوانين")
+    add_text(db, folder, "نص قانوني محفوظ")
+    backup = export_library(db)
+    db2 = open_db(tmp_path / "restored.db")
+    result = import_library(db2, backup)
+    assert result["added"] == 1
+    assert search_hybrid(db2, "قانوني")

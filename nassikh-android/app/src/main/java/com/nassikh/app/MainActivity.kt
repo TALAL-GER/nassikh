@@ -77,84 +77,83 @@ fun SearchScreen() {
     var query by remember { mutableStateOf("") }
     var results by remember { mutableStateOf<List<Map<String, String>>>(emptyList()) }
     var isLoading by remember { mutableStateOf(false) }
-    
-    // حالة نافذة العرض الكامل
     var selectedDoc by remember { mutableStateOf<Map<String, String>?>(null) }
+    var editing by remember { mutableStateOf(false) }
+    var editTitle by remember { mutableStateOf("") }
+    var editContent by remember { mutableStateOf("") }
+    var confirmDelete by remember { mutableStateOf(false) }
+
+    fun reload() {
+        if (query.length > 2) scope.launch {
+            isLoading = true
+            results = withContext(Dispatchers.IO) { PythonBridge.search(context, query) }
+            isLoading = false
+        }
+    }
 
     Column(Modifier.fillMaxSize().padding(16.dp)) {
-        OutlinedTextField(
-            value = query,
-            onValueChange = {
-                query = it
-                if (it.length > 2) {
-                    isLoading = true
-                    scope.launch {
-                        results = withContext(Dispatchers.IO) { PythonBridge.search(context, it) }
-                        isLoading = false
-                    }
-                } else { results = emptyList() }
-            },
-            label = { Text("ابحث في قاعدة المعرفة...") },
-            modifier = Modifier.fillMaxWidth()
-        )
-        
+        OutlinedTextField(value = query, onValueChange = { query = it; results = emptyList(); reload() },
+            label = { Text("ابحث في قاعدة المعرفة...") }, modifier = Modifier.fillMaxWidth())
         Spacer(Modifier.height(16.dp))
-        
-        if (isLoading) {
-            CircularProgressIndicator(Modifier.align(Alignment.CenterHorizontally))
-        } else {
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(results) { res ->
-                    Card(
-                        Modifier.fillMaxWidth().clickable {
-                            // عند الضغط، نجلب النص كاملاً
-                            scope.launch {
-                                val fullDoc = withContext(Dispatchers.IO) {
-                                    PythonBridge.getFullDocument(context, res["id"] ?: "")
-                                }
-                                if (fullDoc.isNotEmpty()) {
-                                    selectedDoc = fullDoc
-                                }
-                            }
-                        }
-                    ) {
-                        Column(Modifier.padding(12.dp)) {
-                            Text(res["title"] ?: "", style = MaterialTheme.typography.titleMedium)
-                            Spacer(Modifier.height(4.dp))
-                            Text(res["snippet"] ?: "", style = MaterialTheme.typography.bodyMedium, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                        }
+        if (isLoading) CircularProgressIndicator(Modifier.align(Alignment.CenterHorizontally))
+        else LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(results) { res ->
+                Card(Modifier.fillMaxWidth().clickable {
+                    scope.launch {
+                        val doc = withContext(Dispatchers.IO) { PythonBridge.getFullDocument(context, res["id"] ?: "") }
+                        if (doc.isNotEmpty()) { selectedDoc = doc; editTitle = doc["title"] ?: ""; editContent = doc["content"] ?: ""; editing = false }
+                    }
+                }) {
+                    Column(Modifier.padding(12.dp)) {
+                        Text(res["title"] ?: "", style = MaterialTheme.typography.titleMedium)
+                        Text("${res["folder_name"] ?: ""}  •  ${res["snippet"] ?: ""}", maxLines = 3, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
         }
     }
 
-    // النافذة المنبثقة لعرض النص الكامل
     if (selectedDoc != null) {
-        ModalBottomSheet(onDismissRequest = { selectedDoc = null }) {
-            Column(Modifier.padding(16.dp).fillMaxHeight(0.8f)) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text(selectedDoc!!["title"] ?: "", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-                    IconButton(onClick = {
-                        val sendIntent = Intent().apply {
-                            action = Intent.ACTION_SEND
-                            putExtra(Intent.EXTRA_TEXT, selectedDoc!!["content"])
-                            type = "text/plain"
-                        }
-                        context.startActivity(Intent.createChooser(sendIntent, "مشاركة النص"))
-                    }) {
-                        Icon(Icons.Default.Share, contentDescription = "مشاركة")
+        ModalBottomSheet(onDismissRequest = { selectedDoc = null; editing = false }) {
+            Column(Modifier.padding(16.dp).fillMaxHeight(0.85f)) {
+                if (editing) {
+                    OutlinedTextField(editTitle, { editTitle = it }, label = { Text("العنوان") }, modifier = Modifier.fillMaxWidth())
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(editContent, { editContent = it }, label = { Text("النص") }, modifier = Modifier.fillMaxWidth().weight(1f))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = {
+                            scope.launch {
+                                val result = withContext(Dispatchers.IO) { PythonBridge.updateDocument(context, selectedDoc!!["id"] ?: "", editContent, editTitle) }
+                                if (result == "ok") { selectedDoc = PythonBridge.getFullDocument(context, selectedDoc!!["id"] ?: ""); editing = false; reload() }
+                            }
+                        }, modifier = Modifier.weight(1f)) { Text("حفظ التعديل") }
+                        OutlinedButton(onClick = { editing = false }, modifier = Modifier.weight(1f)) { Text("إلغاء") }
                     }
-                }
-                Text("المجلد: ${selectedDoc!!["folder_name"]}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-                Spacer(Modifier.height(16.dp))
-                LazyColumn {
-                    item {
-                        Text(selectedDoc!!["content"] ?: "", style = MaterialTheme.typography.bodyLarge)
+                } else {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(selectedDoc!!["title"] ?: "", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                        TextButton(onClick = { editing = true }) { Text("تعديل") }
+                        TextButton(onClick = { confirmDelete = true }) { Text("حذف") }
                     }
+                    Text("التصنيف: ${selectedDoc!!["folder_name"]}", color = MaterialTheme.colorScheme.primary)
+                    Spacer(Modifier.height(12.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = {
+                            val sendIntent = Intent(Intent.ACTION_SEND).apply { putExtra(Intent.EXTRA_TEXT, selectedDoc!!["content"]); type = "text/plain" }
+                            context.startActivity(Intent.createChooser(sendIntent, "مشاركة النص"))
+                        }) { Text("مشاركة") }
+                        OutlinedButton(onClick = { context.getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(android.content.ClipData.newPlainText("ناسخ", selectedDoc!!["content"])) }) { Text("نسخ") }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    LazyColumn { item { Text(selectedDoc!!["content"] ?: "", style = MaterialTheme.typography.bodyLarge) } }
                 }
             }
         }
+    }
+    if (confirmDelete && selectedDoc != null) {
+        AlertDialog(onDismissRequest = { confirmDelete = false }, title = { Text("حذف النص؟") }, text = { Text("سيُحذف النص من قاعدة المعرفة المحلية.") },
+            confirmButton = { TextButton(onClick = { scope.launch { PythonBridge.deleteDocument(context, selectedDoc!!["id"] ?: ""); selectedDoc = null; confirmDelete = false; reload() } }) { Text("حذف") } },
+            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("إلغاء") } })
     }
 }
 
@@ -281,26 +280,35 @@ fun SettingsScreen() {
     val scope = rememberCoroutineScope()
     var folders by remember { mutableStateOf<List<Map<String, Any>>>(emptyList()) }
     var newFolderName by remember { mutableStateOf("") }
-
+    var status by remember { mutableStateOf("") }
+    val saveBackup = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri: Uri? ->
+        if (uri != null) scope.launch { withContext(Dispatchers.IO) { context.contentResolver.openOutputStream(uri)?.use { it.write(PythonBridge.exportLibrary(context).toByteArray(Charsets.UTF_8)) } }; status = "✓ تم حفظ النسخة الاحتياطية" }
+    }
+    val openBackup = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri != null) scope.launch {
+            val text = withContext(Dispatchers.IO) { context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } ?: "" }
+            val result = withContext(Dispatchers.IO) { PythonBridge.importLibrary(context, text) }
+            status = if (result.contains("status=ok")) "✓ تمت الاستعادة" else "✗ ملف النسخة غير صالح"
+            folders = withContext(Dispatchers.IO) { PythonBridge.getFolders(context) }
+        }
+    }
     fun loadFolders() { scope.launch { folders = withContext(Dispatchers.IO) { PythonBridge.getFolders(context) } } }
     LaunchedEffect(Unit) { loadFolders() }
-
     Column(Modifier.fillMaxSize().padding(16.dp)) {
+        Text("التصنيفات", style = MaterialTheme.typography.titleLarge)
+        Spacer(Modifier.height(8.dp))
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(value = newFolderName, onValueChange = { newFolderName = it }, label = { Text("مجلد جديد") }, modifier = Modifier.weight(1f))
+            OutlinedTextField(newFolderName, { newFolderName = it }, label = { Text("تصنيف جديد") }, modifier = Modifier.weight(1f))
             Spacer(Modifier.width(8.dp))
-            Button(onClick = {
-                if (newFolderName.isNotBlank()) {
-                    scope.launch {
-                        withContext(Dispatchers.IO) { PythonBridge.addFolder(context, newFolderName) }
-                        newFolderName = ""; loadFolders()
-                    }
-                }
-            }) { Text("إضافة") }
+            Button(onClick = { if (newFolderName.isNotBlank()) { scope.launch { withContext(Dispatchers.IO) { PythonBridge.addFolder(context, newFolderName) }; newFolderName = ""; loadFolders() } } }) { Text("إضافة") }
         }
         Spacer(Modifier.height(16.dp))
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(folders) { folder -> Card(Modifier.fillMaxWidth()) { Text(folder["name"].toString(), Modifier.padding(16.dp)) } }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = { saveBackup.launch("nassikh-backup.json") }) { Text("نسخ احتياطي") }
+            OutlinedButton(onClick = { openBackup.launch(arrayOf("application/json", "text/plain")) }) { Text("استعادة") }
         }
+        Text(status, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 8.dp))
+        Spacer(Modifier.height(8.dp))
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) { items(folders) { folder -> Card(Modifier.fillMaxWidth()) { Text(folder["name"].toString(), Modifier.padding(16.dp)) } } }
     }
 }
