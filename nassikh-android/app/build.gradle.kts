@@ -32,7 +32,7 @@ chaquopy {
         pip {
         }
     }
-    sourceSets { getByName("main") { srcDir("src/main/python") } }
+    sourceSets { getByName("main") { srcDir("../../nassikh-core") } }
 }
 
 dependencies {

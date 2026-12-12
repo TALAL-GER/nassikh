@@ -7,88 +7,26 @@ import com.chaquo.python.android.AndroidPlatform
 import java.io.File
 
 object PythonBridge {
-    fun init(context: Context) {
-        if (!Python.isStarted()) {
-            Python.start(AndroidPlatform(context))
-        }
-    }
-
-    private fun getDbPath(context: Context): String {
-        return File(context.filesDir, "knowledge.db").absolutePath
-    }
+    fun init(context: Context) { if (!Python.isStarted()) Python.start(AndroidPlatform(context)) }
+    private fun db(context: Context): PyObject = Python.getInstance().getModule("core.db").callAttr("open_db", File(context.filesDir, "knowledge.db").absolutePath)
+    private fun value(map: Map<PyObject, PyObject>, key: String): String = map[PyObject.fromJava(key)]?.toString() ?: ""
 
     fun getFolders(context: Context): List<Map<String, Any>> {
-        val py = Python.getInstance()
-        val dbModule = py.getModule("core.db")
-        val db = dbModule.callAttr("open_db", getDbPath(context))
-        
-        val folders = dbModule.callAttr("list_folders", db).asList()
-        return folders.map { obj ->
-            val map = obj.asMap()
-            mapOf(
-                "id" to (map[PyObject.fromJava("id")]?.toInt() ?: 0),
-                "name" to (map[PyObject.fromJava("name")]?.toString() ?: "")
-            )
-        }
+        val rows = Python.getInstance().getModule("core.db").callAttr("list_folders", db(context)).asList()
+        return rows.map { row -> val m=row.asMap(); mapOf("id" to (m[PyObject.fromJava("id")]?.toInt() ?: 0), "name" to value(m,"name")) }
     }
-
-    fun addFolder(context: Context, name: String): Boolean {
-        val py = Python.getInstance()
-        val dbModule = py.getModule("core.db")
-        val db = dbModule.callAttr("open_db", getDbPath(context))
-        val result = dbModule.callAttr("create_folder", db, name)
-        return result != null && result.toString() != "None"
-    }
-
-    fun addText(context: Context, text: String, folderId: Int, source: String = "android"): Boolean {
-        val py = Python.getInstance()
-        val dbModule = py.getModule("core.db")
-        val db = dbModule.callAttr("open_db", getDbPath(context))
-        val result = dbModule.callAttr("add_document", db, folderId, text, source)
-        return result != null && result.toString() != "None"
-    }
-
+    fun addFolder(context: Context, name: String): Boolean = Python.getInstance().getModule("core.db").callAttr("create_folder", db(context), name).toString() != "None"
+    fun addText(context: Context, text: String, folderId: Int, source: String = "manual"): String = Python.getInstance().getModule("core.api").callAttr("add_text", db(context), folderId, text, source).toString()
     fun search(context: Context, query: String): List<Map<String, String>> {
-        val py = Python.getInstance()
-        val dbModule = py.getModule("core.db")
-        val db = dbModule.callAttr("open_db", getDbPath(context))
-        
-        val hybridModule = py.getModule("core.hybrid")
-        val results = hybridModule.callAttr("search_hybrid", db, query).asList()
-        
-        return results.map { obj ->
-            val map = obj.asMap()
-            mapOf(
-                "id" to (map[PyObject.fromJava("id")]?.toString() ?: ""),
-                "title" to (map[PyObject.fromJava("title")]?.toString() ?: ""),
-                "snippet" to (map[PyObject.fromJava("snippet")]?.toString() ?: "")
-            )
-        }
+        val rows = Python.getInstance().getModule("core.api").callAttr("search_hybrid", db(context), query).asList()
+        return rows.map { row -> val m=row.asMap(); mapOf("id" to value(m,"id"), "title" to value(m,"title"), "snippet" to value(m,"snippet"), "folder_name" to value(m,"folder_name")) }
     }
-
-    // دالة جديدة: جلب النص كاملاً
     fun getFullDocument(context: Context, docId: String): Map<String, String> {
-        val py = Python.getInstance()
-        val dbModule = py.getModule("core.db")
-        val apiModule = py.getModule("core.api")
-        val db = dbModule.callAttr("open_db", getDbPath(context))
-        
-        val result = apiModule.callAttr("get_full_document", db, docId.toInt())
-        if (result == null || result.toString() == "None") return emptyMap()
-        
-        val map = result.asMap()
-        return mapOf(
-            "title" to (map[PyObject.fromJava("title")]?.toString() ?: ""),
-            "content" to (map[PyObject.fromJava("content")]?.toString() ?: ""),
-            "folder_name" to (map[PyObject.fromJava("folder_name")]?.toString() ?: "")
-        )
+        val result = Python.getInstance().getModule("core.api").callAttr("get_full_document", db(context), docId.toInt())
+        if (result.toString() == "None") return emptyMap()
+        val m=result.asMap(); return mapOf("id" to value(m,"id"), "title" to value(m,"title"), "content" to value(m,"content"), "folder_name" to value(m,"folder_name"))
     }
-
-    // دالة جديدة: استخراج النص من ملف
-    fun extractTextFromFile(context: Context, filePath: String): String {
-        val py = Python.getInstance()
-        val ingestModule = py.getModule("core.ingest")
-        val result = ingestModule.callAttr("from_any", filePath)
-        return result?.toString() ?: ""
-    }
+    fun updateDocument(context: Context, docId: String, text: String, title: String): String = Python.getInstance().getModule("core.api").callAttr("update_text", db(context), docId.toInt(), text, title).toString()
+    fun deleteDocument(context: Context, docId: String): Boolean = Python.getInstance().getModule("core.api").callAttr("remove_document", db(context), docId.toInt()).toString() == "True"
+    fun extractTextFromFile(context: Context, filePath: String): String = Python.getInstance().getModule("core.ingest").callAttr("from_any", filePath).toString()
 }

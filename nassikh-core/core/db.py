@@ -1,145 +1,100 @@
-# core/db.py
+import hashlib
 import sqlite3
+from datetime import datetime, timezone
+from .normalize import normalize_ar
 
 SCHEMA = """
-PRAGMA journal_mode=WAL;
 PRAGMA foreign_keys=ON;
-
+PRAGMA journal_mode=WAL;
+CREATE TABLE IF NOT EXISTS folders (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS documents (
-    id INTEGER PRIMARY KEY,
-    sha256 TEXT UNIQUE,
-    path TEXT,
-    title TEXT,
-    kind TEXT,
-    source TEXT,
-    pages INTEGER,
-    text_length INTEGER,
-    added_at TEXT,
-    meta TEXT
+ id INTEGER PRIMARY KEY, folder_id INTEGER NOT NULL, title TEXT NOT NULL, content TEXT NOT NULL,
+ normalized TEXT NOT NULL, sha256 TEXT NOT NULL, source TEXT NOT NULL DEFAULT 'manual',
+ created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+ FOREIGN KEY(folder_id) REFERENCES folders(id) ON DELETE CASCADE
 );
-
-CREATE TABLE IF NOT EXISTS chunks (
-    id INTEGER PRIMARY KEY,
-    doc_id INTEGER NOT NULL,
-    page INTEGER,
-    ord INTEGER,
-    text TEXT NOT NULL,
-    raw TEXT,
-    FOREIGN KEY(doc_id) REFERENCES documents(id) ON DELETE CASCADE
-);
-
-CREATE INDEX IF NOT EXISTS idx_chunks_doc ON chunks(doc_id);
-
-CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts USING fts5(
-    text,
-    content='chunks',
-    content_rowid='id',
-    tokenize='unicode61 remove_diacritics 2'
-);
-
-CREATE VIRTUAL TABLE IF NOT EXISTS chunks_vocab USING fts5vocab(chunks_fts, 'row');
-
-CREATE TRIGGER IF NOT EXISTS chunks_ai AFTER INSERT ON chunks BEGIN
-    INSERT INTO chunks_fts(rowid, text) VALUES (new.id, new.text);
-END;
-CREATE TRIGGER IF NOT EXISTS chunks_ad AFTER DELETE ON chunks BEGIN
-    INSERT INTO chunks_fts(chunks_fts, rowid, text) VALUES ('delete', old.id, old.text);
-END;
-CREATE TRIGGER IF NOT EXISTS chunks_au AFTER UPDATE ON chunks BEGIN
-    INSERT INTO chunks_fts(chunks_fts, rowid, text) VALUES ('delete', old.id, old.text);
-    INSERT INTO chunks_fts(rowid, text) VALUES (new.id, new.text);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_documents_folder_hash ON documents(folder_id, sha256);
+CREATE INDEX IF NOT EXISTS idx_documents_folder ON documents(folder_id);
+CREATE VIRTUAL TABLE IF NOT EXISTS documents_fts USING fts5(title, content, content='documents', content_rowid='id', tokenize='unicode61 remove_diacritics 2');
+CREATE TRIGGER IF NOT EXISTS documents_ai AFTER INSERT ON documents BEGIN INSERT INTO documents_fts(rowid,title,content) VALUES(new.id,new.title,new.normalized); END;
+CREATE TRIGGER IF NOT EXISTS documents_ad AFTER DELETE ON documents BEGIN INSERT INTO documents_fts(documents_fts,rowid,title,content) VALUES('delete',old.id,old.title,old.normalized); END;
+CREATE TRIGGER IF NOT EXISTS documents_au AFTER UPDATE ON documents BEGIN
+ INSERT INTO documents_fts(documents_fts,rowid,title,content) VALUES('delete',old.id,old.title,old.normalized);
+ INSERT INTO documents_fts(rowid,title,content) VALUES(new.id,new.title,new.normalized);
 END;
 """
 
+def _now():
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
-def open_db(db_path) -> sqlite3.Connection:
+def _hash(text):
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+def open_db(db_path):
     db = sqlite3.connect(str(db_path))
+    db.row_factory = sqlite3.Row
     try:
         db.executescript(SCHEMA)
-    except sqlite3.OperationalError as e:
-        if "fts5" in str(e).lower():
-            raise RuntimeError("هذه النسخة من SQLite لا تدعم FTS5.") from e
+    except sqlite3.OperationalError as exc:
+        if "fts5" in str(exc).lower():
+            raise RuntimeError("SQLite FTS5 غير متاح في هذا الجهاز") from exc
         raise
     db.commit()
     return db
 
-
-# ═════════════════════════ دوال الإدارة (للواجهات) ═════════════════════════
-
-def list_documents(db, kind=None) -> list[dict]:
-    """يعيد قائمة الوثائق، اختياريًا مفلترة حسب النوع."""
-    if kind:
-        rows = db.execute(
-            "SELECT id, title, kind, pages, text_length, added_at, path "
-            "FROM documents WHERE kind = ? ORDER BY added_at DESC", (kind,)
-        ).fetchall()
-    else:
-        rows = db.execute(
-            "SELECT id, title, kind, pages, text_length, added_at, path "
-            "FROM documents ORDER BY added_at DESC"
-        ).fetchall()
-    keys = ("id", "title", "kind", "pages", "text_length", "added_at", "path")
-    return [dict(zip(keys, r)) for r in rows]
-
-
-def get_document(db, doc_id: int) -> dict | None:
-    """يعيد بيانات وثيقة واحدة، أو None."""
-    row = db.execute(
-        "SELECT id, title, kind, pages, text_length, added_at, path, meta "
-        "FROM documents WHERE id = ?", (doc_id,)
-    ).fetchone()
-    if not row:
+def create_folder(db, name):
+    name = (name or "").strip()
+    if not name: return None
+    try:
+        cur = db.execute("INSERT INTO folders(name,created_at) VALUES(?,?)", (name, _now()))
+        db.commit(); return cur.lastrowid
+    except sqlite3.IntegrityError:
         return None
-    keys = ("id", "title", "kind", "pages", "text_length", "added_at", "path", "meta")
-    return dict(zip(keys, row))
 
+def list_folders(db):
+    return [dict(r) for r in db.execute("SELECT id,name,created_at FROM folders ORDER BY name COLLATE NOCASE")]
 
-def delete_document(db, doc_id: int) -> bool:
-    """يحذف وثيقة وكل مقاطعها (بفضل ON DELETE CASCADE)."""
-    cur = db.execute("DELETE FROM documents WHERE id = ?", (doc_id,))
-    db.commit()
-    return cur.rowcount > 0
+def delete_folder(db, folder_id):
+    cur = db.execute("DELETE FROM folders WHERE id=?", (folder_id,)); db.commit(); return cur.rowcount > 0
 
+def add_document(db, folder_id, content, source="manual", title=None, normalized=None):
+    content = (content or "").strip()
+    if not content: return "empty"
+    if not db.execute("SELECT 1 FROM folders WHERE id=?", (folder_id,)).fetchone(): return "folder_not_found"
+    digest = _hash(content)
+    if db.execute("SELECT 1 FROM documents WHERE folder_id=? AND sha256=?", (folder_id, digest)).fetchone(): return "duplicate"
+    title = (title or " ".join(content.split())[:80]).strip() or "بدون عنوان"
+    now = _now()
+    cur = db.execute("""INSERT INTO documents(folder_id,title,content,normalized,sha256,source,created_at,updated_at)
+                       VALUES(?,?,?,?,?,?,?,?)""", (folder_id,title,content,normalized or normalize_ar(content),digest,source,now,now))
+    db.commit(); return str(cur.lastrowid)
 
-def update_document_metadata(db, doc_id: int, title=None, kind=None) -> bool:
-    """يحدّث العنوان أو النوع. أي منهما None يعني لا تغيير."""
-    updates = []
-    params = []
-    if title is not None:
-        updates.append("title = ?")
-        params.append(title)
-    if kind is not None:
-        updates.append("kind = ?")
-        params.append(kind)
-    if not updates:
-        return False
-    params.append(doc_id)
-    cur = db.execute(f"UPDATE documents SET {', '.join(updates)} WHERE id = ?", params)
-    db.commit()
-    return cur.rowcount > 0
+def get_document(db, doc_id):
+    row = db.execute("""SELECT d.*, f.name AS folder_name FROM documents d
+                       JOIN folders f ON f.id=d.folder_id WHERE d.id=?""", (doc_id,)).fetchone()
+    return dict(row) if row else None
 
+def list_documents(db, folder_id=None):
+    query = """SELECT d.id,d.folder_id,d.title,d.source,d.created_at,d.updated_at,f.name AS folder_name
+               FROM documents d JOIN folders f ON f.id=d.folder_id"""
+    params = ()
+    if folder_id is not None: query += " WHERE d.folder_id=?"; params = (folder_id,)
+    query += " ORDER BY d.updated_at DESC"
+    return [dict(r) for r in db.execute(query, params)]
 
-def list_chunks(db, doc_id: int, limit: int = 100) -> list[dict]:
-    """يعيد مقاطع وثيقة معينة (لعرضها في واجهة القراءة)."""
-    rows = db.execute(
-        "SELECT id, page, ord, raw FROM chunks WHERE doc_id = ? ORDER BY ord LIMIT ?",
-        (doc_id, limit)
-    ).fetchall()
-    keys = ("id", "page", "ord", "raw")
-    return [dict(zip(keys, r)) for r in rows]
+def update_document(db, doc_id, content, title=None):
+    content = (content or "").strip()
+    if not content: return "empty"
+    current = get_document(db, doc_id)
+    if not current: return "not_found"
+    digest = _hash(content)
+    if db.execute("SELECT 1 FROM documents WHERE folder_id=? AND sha256=? AND id!=?", (current["folder_id"],digest,doc_id)).fetchone(): return "duplicate"
+    title = (title or current["title"]).strip() or "بدون عنوان"
+    db.execute("""UPDATE documents SET title=?,content=?,normalized=?,sha256=?,updated_at=? WHERE id=?""", (title,content,normalize_ar(content),digest,_now(),doc_id))
+    db.commit(); return "ok"
 
+def delete_document(db, doc_id):
+    cur = db.execute("DELETE FROM documents WHERE id=?", (doc_id,)); db.commit(); return cur.rowcount > 0
 
-def stats(db) -> dict:
-    """إحصاءات عامة للمكتبة."""
-    total_docs = db.execute("SELECT COUNT(*) FROM documents").fetchone()[0]
-    total_chunks = db.execute("SELECT COUNT(*) FROM chunks").fetchone()[0]
-    total_chars = db.execute("SELECT COALESCE(SUM(text_length),0) FROM documents").fetchone()[0]
-    by_kind = {r[0]: r[1] for r in db.execute(
-        "SELECT kind, COUNT(*) FROM documents GROUP BY kind ORDER BY 2 DESC"
-    ).fetchall()}
-    return {
-        "documents": total_docs,
-        "chunks": total_chunks,
-        "characters": total_chars,
-        "by_kind": by_kind,
-    }
+def stats(db):
+    return {"folders": db.execute("SELECT COUNT(*) FROM folders").fetchone()[0], "documents": db.execute("SELECT COUNT(*) FROM documents").fetchone()[0], "characters": db.execute("SELECT COALESCE(SUM(length(content)),0) FROM documents").fetchone()[0]}

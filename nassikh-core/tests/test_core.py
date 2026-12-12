@@ -1,0 +1,35 @@
+from core.api import add_text, get_full_document, search_hybrid, update_text
+from core.db import create_folder, delete_document, list_documents, open_db
+from core.ingest import from_any
+
+
+def test_paste_search_update_delete(tmp_path):
+    db = open_db(tmp_path / "knowledge.db")
+    folder = create_folder(db, "سوابق مدنية")
+    doc_id = add_text(db, folder, "حكمت المحكمة في دعوى مدنية تتعلق بعقد البيع")
+    assert doc_id.isdigit()
+    assert add_text(db, folder, "حكمت المحكمة في دعوى مدنية تتعلق بعقد البيع") == "duplicate"
+    results = search_hybrid(db, "عقد البيع")
+    assert len(results) == 1 and results[0]["id"] == int(doc_id)
+    assert update_text(db, int(doc_id), "نص معدل عن عقد الإيجار", "قرار معدل") == "ok"
+    assert search_hybrid(db, "الإيجار")[0]["title"] == "قرار معدل"
+    assert db.execute("SELECT COUNT(*) FROM documents_fts WHERE documents_fts MATCH 'البيع'").fetchone()[0] == 0
+    assert db.execute("DELETE FROM documents WHERE id=?", (int(doc_id),)).rowcount == 1
+    db.commit()
+    assert list_documents(db) == []
+
+
+def test_full_document_and_folder_cascade(tmp_path):
+    db = open_db(tmp_path / "knowledge.db")
+    folder = create_folder(db, "مذكرات")
+    doc_id = int(add_text(db, folder, "مذكرة قانونية كاملة"))
+    assert get_full_document(db, doc_id)["folder_name"] == "مذكرات"
+    db.execute("DELETE FROM folders WHERE id=?", (folder,)); db.commit()
+    assert get_full_document(db, doc_id) is None
+
+
+def test_plain_ingest(tmp_path):
+    path = tmp_path / "note.txt"
+    path.write_text("نص عربي واضح", encoding="utf-8")
+    assert from_any(path) == "نص عربي واضح"
+    assert from_any(tmp_path / "scan.pdf") == ""

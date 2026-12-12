@@ -179,7 +179,13 @@ fun AddScreen() {
                 val extractedText = withContext(Dispatchers.IO) {
                     try {
                         val inputStream = context.contentResolver.openInputStream(uri)
-                        val tempFile = File(context.cacheDir, "upload.tmp")
+                        val ext = when (context.contentResolver.getType(uri)) {
+                            "application/vnd.openxmlformats-officedocument.wordprocessingml.document" -> "docx"
+                            "text/html" -> "html"
+                            "text/markdown" -> "md"
+                            else -> "txt"
+                        }
+                        val tempFile = File(context.cacheDir, "upload.$ext")
                         tempFile.outputStream().use { inputStream?.copyTo(it) }
                         val result = PythonBridge.extractTextFromFile(context, tempFile.absolutePath)
                         tempFile.delete()
@@ -203,7 +209,7 @@ fun AddScreen() {
     Column(Modifier.fillMaxSize().padding(16.dp)) {
         // أزرار الرفع واللصق
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = { filePicker.launch("*/*") }, modifier = Modifier.weight(1f)) {
+            Button(onClick = { filePicker.launch("text/*") }, modifier = Modifier.weight(1f)) {
                 Icon(Icons.Default.UploadFile, contentDescription = null)
                 Spacer(Modifier.width(4.dp))
                 Text("رفع ملف")
@@ -252,8 +258,12 @@ fun AddScreen() {
             onClick = {
                 if (text.isNotBlank() && selectedFolderId != null) {
                     scope.launch {
-                        val ok = withContext(Dispatchers.IO) { PythonBridge.addText(context, text, selectedFolderId!!) }
-                        if (ok) { status = "✓ تم الحفظ"; text = "" } else { status = "✗ فشل الحفظ" }
+                        val result = withContext(Dispatchers.IO) { PythonBridge.addText(context, text, selectedFolderId!!) }
+                        when (result) {
+                            "duplicate" -> status = "النص موجود مسبقاً في هذا التصنيف"
+                            "empty" -> status = "لا يمكن حفظ نص فارغ"
+                            else -> { status = if (result.toLongOrNull() != null) "✓ تم الحفظ" else "✗ تعذر الحفظ"; if (result.toLongOrNull() != null) text = "" }
+                        }
                     }
                 } else { status = "أدخل نصاً واختر مجلداً" }
             },
