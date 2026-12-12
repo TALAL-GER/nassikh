@@ -172,7 +172,7 @@ fun AddScreen() {
     val clipboard = LocalClipboardManager.current
 
     // منتقي الملفات
-    val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
+    val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri != null) {
             status = "جارٍ استخراج النص..."
             scope.launch {
@@ -209,7 +209,7 @@ fun AddScreen() {
     Column(Modifier.fillMaxSize().padding(16.dp)) {
         // أزرار الرفع واللصق
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = { filePicker.launch("text/*") }, modifier = Modifier.weight(1f)) {
+            Button(onClick = { filePicker.launch(arrayOf("text/plain", "text/markdown", "text/html", "application/vnd.openxmlformats-officedocument.wordprocessingml.document")) }, modifier = Modifier.weight(1f)) {
                 Icon(Icons.Default.UploadFile, contentDescription = null)
                 Spacer(Modifier.width(4.dp))
                 Text("رفع ملف")
