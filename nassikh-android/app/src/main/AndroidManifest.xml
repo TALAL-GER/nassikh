@@ -5,7 +5,7 @@
         android:label="ناسخ"
         android:supportsRtl="true"
         android:theme="@style/Theme.Nassikh"
-        android:extractNativeLibs="false">
+>
         <activity
             android:name=".MainActivity"
             android:exported="true">
