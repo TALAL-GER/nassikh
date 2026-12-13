@@ -38,8 +38,14 @@ def export_library(db):
     """نسخة احتياطية JSON محلية، لا تتصل بالإنترنت."""
     documents = []
     for folder in list_folders(db):
-        rows = db.execute("SELECT id,title,content,source,created_at,updated_at FROM documents WHERE folder_id=? ORDER BY id", (folder["id"],)).fetchall()
-        documents.append({"folder": folder["name"], "documents": [dict(row) for row in rows]})
+        rows = db.execute("SELECT id,title,content,cleaned,source,created_at,updated_at FROM documents WHERE folder_id=? ORDER BY id", (folder["id"],)).fetchall()
+        records = []
+        for row in rows:
+            record = dict(row)
+            record["original_text"] = record["content"]
+            record["cleaned_text"] = record["cleaned"]
+            records.append(record)
+        documents.append({"folder": folder["name"], "documents": records})
     return json.dumps({"format": "nassikh-backup", "version": 1, "folders": documents}, ensure_ascii=False, indent=2)
 
 def import_library(db, backup_text):
@@ -56,7 +62,8 @@ def import_library(db, backup_text):
             if not folder_id:
                 continue
             for doc in group.get("documents", []):
-                result = add_document(db, folder_id, doc.get("content", ""), source=doc.get("source", "backup"), title=doc.get("title"))
+                original = doc.get("content", doc.get("original_text", ""))
+                result = add_document(db, folder_id, original, source=doc.get("source", "backup"), title=doc.get("title"))
                 if result == "duplicate": duplicates += 1
                 elif str(result).isdigit(): added += 1
         return {"status": "ok", "added": added, "duplicates": duplicates}

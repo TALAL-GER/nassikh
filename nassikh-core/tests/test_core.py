@@ -1,4 +1,4 @@
-from core.api import add_text, get_full_document, search_hybrid, update_text
+from core.api import add_text, export_library, get_full_document, search_hybrid, update_text
 from core.db import create_folder, delete_document, list_documents, open_db
 from core.ingest import from_any
 
@@ -63,9 +63,38 @@ def test_sqlite_connection_settings_and_duplicate_scope(tmp_path):
 def test_search_normalization_removes_light_markup_and_emoji(tmp_path):
     db = open_db(tmp_path / "knowledge.db")
     folder = create_folder(db, "ملاحظات")
-    content = "# [معلومة] *مهمة* 😊 @ناسخ"
+    content = "\n# [معلومة] *مهمة* 😊 @ناسخ\n"
     doc_id = add_text(db, folder, content)
     assert doc_id.isdigit()
     stored = get_full_document(db, int(doc_id))
     assert stored["content"] == content
     assert search_hybrid(db, "معلومة مهمة ناسخ")
+
+
+def test_raw_cleaned_normalized_layers_and_legacy_migration(tmp_path):
+    import sqlite3
+
+    path = tmp_path / "legacy.db"
+    legacy = sqlite3.connect(path)
+    legacy.executescript("""
+        CREATE TABLE folders (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL);
+        CREATE TABLE documents (
+            id INTEGER PRIMARY KEY, folder_id INTEGER NOT NULL, title TEXT NOT NULL, content TEXT NOT NULL,
+            normalized TEXT NOT NULL, sha256 TEXT NOT NULL, source TEXT NOT NULL,
+            created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+        );
+        INSERT INTO folders VALUES (1, 'قديم', '2026-01-01T00:00:00+00:00');
+        INSERT INTO documents VALUES (1, 1, 'عنوان', '# [معلومة] 😊', 'معلومة', 'legacy-hash', 'manual', '2026-01-01T00:00:00+00:00', '2026-01-01T00:00:00+00:00');
+    """)
+    legacy.commit()
+    legacy.close()
+
+    db = open_db(path)
+    document = get_full_document(db, 1)
+    assert document["content"] == "# [معلومة] 😊"
+    assert document["cleaned"] == "معلومة"
+    assert search_hybrid(db, "معلومة")
+
+    backup = export_library(db)
+    assert '"original_text": "# [معلومة] 😊"' in backup
+    assert '"cleaned_text": "معلومة"' in backup

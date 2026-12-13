@@ -1,7 +1,7 @@
 import hashlib
 import sqlite3
 from datetime import datetime, timezone
-from .normalize import normalize_ar
+from .normalize import clean_text, normalize_ar
 
 SCHEMA = """
 PRAGMA foreign_keys=ON;
@@ -9,6 +9,7 @@ PRAGMA journal_mode=WAL;
 CREATE TABLE IF NOT EXISTS folders (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS documents (
  id INTEGER PRIMARY KEY, folder_id INTEGER NOT NULL, title TEXT NOT NULL, content TEXT NOT NULL,
+ cleaned TEXT NOT NULL DEFAULT '',
  normalized TEXT NOT NULL, sha256 TEXT NOT NULL, source TEXT NOT NULL DEFAULT 'manual',
  created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
  FOREIGN KEY(folder_id) REFERENCES folders(id) ON DELETE CASCADE
@@ -36,14 +37,44 @@ def open_db(db_path):
     try:
         db.execute("PRAGMA foreign_keys=ON")
         db.execute("PRAGMA busy_timeout=5000")
+        had_fts = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='documents_fts'").fetchone() is not None
         db.executescript(SCHEMA)
     except sqlite3.OperationalError as exc:
         db.close()
         if "fts5" in str(exc).lower():
             raise RuntimeError("SQLite FTS5 غير متاح في هذا الجهاز") from exc
         raise
+    _migrate_documents(db, had_fts)
     db.commit()
     return db
+
+def _migrate_documents(db, had_fts):
+    columns = {row[1] for row in db.execute("PRAGMA table_info(documents)")}
+    if "cleaned" not in columns:
+        db.execute("ALTER TABLE documents ADD COLUMN cleaned TEXT NOT NULL DEFAULT ''")
+    db.execute("DROP TRIGGER IF EXISTS documents_au")
+    changed = False
+    rows = db.execute("SELECT id,content,cleaned FROM documents").fetchall()
+    for row in rows:
+        cleaned = clean_text(row[1])
+        if row[2] != cleaned:
+            changed = True
+            db.execute(
+                "UPDATE documents SET cleaned=?,normalized=? WHERE id=?",
+                (cleaned, normalize_ar(cleaned), row[0]),
+            )
+    if had_fts and changed:
+        db.execute("DELETE FROM documents_fts")
+        db.execute("INSERT INTO documents_fts(rowid,title,content) SELECT id,title,normalized FROM documents")
+    elif not had_fts:
+        db.execute("INSERT INTO documents_fts(rowid,title,content) SELECT id,title,normalized FROM documents")
+    db.executescript("""
+    CREATE TRIGGER IF NOT EXISTS documents_au AFTER UPDATE ON documents BEGIN
+      INSERT INTO documents_fts(documents_fts,rowid,title,content) VALUES('delete',old.id,old.title,old.normalized);
+      INSERT INTO documents_fts(rowid,title,content) VALUES(new.id,new.title,new.normalized);
+    END;
+    """)
+    db.execute("PRAGMA user_version=1")
 
 def close_db(db):
     """إغلاق اتصال SQLite بعد انتهاء العملية، بما في ذلك الجسر Android."""
@@ -66,15 +97,16 @@ def delete_folder(db, folder_id):
     cur = db.execute("DELETE FROM folders WHERE id=?", (folder_id,)); db.commit(); return cur.rowcount > 0
 
 def add_document(db, folder_id, content, source="manual", title=None, normalized=None):
-    content = (content or "").strip()
-    if not content: return "empty"
+    content = content or ""
+    if not content.strip(): return "empty"
     if not db.execute("SELECT 1 FROM folders WHERE id=?", (folder_id,)).fetchone(): return "folder_not_found"
     digest = _hash(content)
     if db.execute("SELECT 1 FROM documents WHERE folder_id=? AND sha256=?", (folder_id, digest)).fetchone(): return "duplicate"
     title = (title or " ".join(content.split())[:80]).strip() or "بدون عنوان"
+    cleaned = clean_text(content)
     now = _now()
-    cur = db.execute("""INSERT INTO documents(folder_id,title,content,normalized,sha256,source,created_at,updated_at)
-                       VALUES(?,?,?,?,?,?,?,?)""", (folder_id,title,content,normalized or normalize_ar(content),digest,source,now,now))
+    cur = db.execute("""INSERT INTO documents(folder_id,title,content,cleaned,normalized,sha256,source,created_at,updated_at)
+                       VALUES(?,?,?,?,?,?,?,?,?)""", (folder_id,title,content,cleaned,normalized or normalize_ar(cleaned),digest,source,now,now))
     db.commit(); return str(cur.lastrowid)
 
 def get_document(db, doc_id):
@@ -91,14 +123,15 @@ def list_documents(db, folder_id=None):
     return [dict(r) for r in db.execute(query, params)]
 
 def update_document(db, doc_id, content, title=None):
-    content = (content or "").strip()
-    if not content: return "empty"
+    content = content or ""
+    if not content.strip(): return "empty"
     current = get_document(db, doc_id)
     if not current: return "not_found"
     digest = _hash(content)
     if db.execute("SELECT 1 FROM documents WHERE folder_id=? AND sha256=? AND id!=?", (current["folder_id"],digest,doc_id)).fetchone(): return "duplicate"
     title = (title or current["title"]).strip() or "بدون عنوان"
-    db.execute("""UPDATE documents SET title=?,content=?,normalized=?,sha256=?,updated_at=? WHERE id=?""", (title,content,normalize_ar(content),digest,_now(),doc_id))
+    cleaned = clean_text(content)
+    db.execute("""UPDATE documents SET title=?,content=?,cleaned=?,normalized=?,sha256=?,updated_at=? WHERE id=?""", (title,content,cleaned,normalize_ar(cleaned),digest,_now(),doc_id))
     db.commit(); return "ok"
 
 def delete_document(db, doc_id):
