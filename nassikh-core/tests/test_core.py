@@ -58,3 +58,14 @@ def test_sqlite_connection_settings_and_duplicate_scope(tmp_path):
     assert add_text(db, first_folder, content).isdigit()
     assert add_text(db, first_folder, content) == "duplicate"
     assert add_text(db, second_folder, content).isdigit()
+
+
+def test_search_normalization_removes_light_markup_and_emoji(tmp_path):
+    db = open_db(tmp_path / "knowledge.db")
+    folder = create_folder(db, "ملاحظات")
+    content = "# [معلومة] *مهمة* 😊 @ناسخ"
+    doc_id = add_text(db, folder, content)
+    assert doc_id.isdigit()
+    stored = get_full_document(db, int(doc_id))
+    assert stored["content"] == content
+    assert search_hybrid(db, "معلومة مهمة ناسخ")
