@@ -174,23 +174,28 @@ fun AddScreen() {
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri != null) {
             status = "جارٍ استخراج النص..."
-            scope.launch {
-                val extractedText = withContext(Dispatchers.IO) {
-                    try {
-                        val inputStream = context.contentResolver.openInputStream(uri)
-                        val ext = when (context.contentResolver.getType(uri)) {
-                            "application/vnd.openxmlformats-officedocument.wordprocessingml.document" -> "docx"
-                            "text/html" -> "html"
-                            "text/markdown" -> "md"
-                            else -> "txt"
-                        }
-                        val tempFile = File(context.cacheDir, "upload.$ext")
-                        tempFile.outputStream().use { inputStream?.copyTo(it) }
-                        val result = PythonBridge.extractTextFromFile(context, tempFile.absolutePath)
-                        tempFile.delete()
-                        result
-                    } catch (e: Exception) { "" }
-                }
+                scope.launch {
+                    val extractedText = withContext(Dispatchers.IO) {
+                        var tempFile: File? = null
+                        try {
+                            val ext = when (context.contentResolver.getType(uri)) {
+                                "application/vnd.openxmlformats-officedocument.wordprocessingml.document" -> "docx"
+                                "text/html" -> "html"
+                                "text/markdown" -> "md"
+                                else -> "txt"
+                            }
+                            val createdTempFile = File.createTempFile("nassikh-upload-", ".$ext", context.cacheDir)
+                            tempFile = createdTempFile
+                            val inputStream = context.contentResolver.openInputStream(uri)
+                                ?: return@withContext ""
+                            inputStream.use { input ->
+                                createdTempFile.outputStream().use { output -> input.copyTo(output) }
+                            }
+                            val result = PythonBridge.extractTextFromFile(context, createdTempFile.absolutePath)
+                            result
+                        } catch (e: Exception) { "" }
+                        finally { tempFile?.delete() }
+                    }
                 if (extractedText.isNotEmpty()) {
                     text = extractedText
                     status = "✓ تم استخراج النص"

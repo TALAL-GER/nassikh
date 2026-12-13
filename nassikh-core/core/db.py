@@ -34,13 +34,21 @@ def open_db(db_path):
     db = sqlite3.connect(str(db_path))
     db.row_factory = sqlite3.Row
     try:
+        db.execute("PRAGMA foreign_keys=ON")
+        db.execute("PRAGMA busy_timeout=5000")
         db.executescript(SCHEMA)
     except sqlite3.OperationalError as exc:
+        db.close()
         if "fts5" in str(exc).lower():
             raise RuntimeError("SQLite FTS5 غير متاح في هذا الجهاز") from exc
         raise
     db.commit()
     return db
+
+def close_db(db):
+    """إغلاق اتصال SQLite بعد انتهاء العملية، بما في ذلك الجسر Android."""
+    if db is not None:
+        db.close()
 
 def create_folder(db, name):
     name = (name or "").strip()

@@ -45,3 +45,16 @@ def test_backup_roundtrip(tmp_path):
     result = import_library(db2, backup)
     assert result["added"] == 1
     assert search_hybrid(db2, "قانوني")
+
+
+def test_sqlite_connection_settings_and_duplicate_scope(tmp_path):
+    db = open_db(tmp_path / "knowledge.db")
+    assert db.execute("PRAGMA foreign_keys").fetchone()[0] == 1
+    assert db.execute("PRAGMA busy_timeout").fetchone()[0] >= 5000
+
+    first_folder = create_folder(db, "الأول")
+    second_folder = create_folder(db, "الثاني")
+    content = "معلومة محفوظة"
+    assert add_text(db, first_folder, content).isdigit()
+    assert add_text(db, first_folder, content) == "duplicate"
+    assert add_text(db, second_folder, content).isdigit()
