@@ -31,6 +31,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
+private const val MAX_UPLOAD_BYTES = 10L * 1024L * 1024L
+private const val FILE_TOO_LARGE = "__NASSIKH_FILE_TOO_LARGE__"
+
 class MainActivity : ComponentActivity() {
     private val sharedTextState = mutableStateOf<String?>(null)
 
@@ -191,10 +194,12 @@ fun AddScreen(sharedText: String? = null) {
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri != null) {
             status = "جارٍ استخراج النص..."
-                scope.launch {
+            scope.launch {
                     val extractedText = withContext(Dispatchers.IO) {
                         var tempFile: File? = null
                         try {
+                            val declaredSize = context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1L
+                            if (declaredSize > MAX_UPLOAD_BYTES) return@withContext FILE_TOO_LARGE
                             val ext = when (context.contentResolver.getType(uri)) {
                                 "application/vnd.openxmlformats-officedocument.wordprocessingml.document" -> "docx"
                                 "text/html" -> "html"
@@ -206,14 +211,26 @@ fun AddScreen(sharedText: String? = null) {
                             val inputStream = context.contentResolver.openInputStream(uri)
                                 ?: return@withContext ""
                             inputStream.use { input ->
-                                createdTempFile.outputStream().use { output -> input.copyTo(output) }
+                                createdTempFile.outputStream().use { output ->
+                                    val buffer = ByteArray(64 * 1024)
+                                    var copied = 0L
+                                    while (true) {
+                                        val count = input.read(buffer)
+                                        if (count < 0) break
+                                        copied += count
+                                        if (copied > MAX_UPLOAD_BYTES) return@withContext FILE_TOO_LARGE
+                                        output.write(buffer, 0, count)
+                                    }
+                                }
                             }
                             val result = PythonBridge.extractTextFromFile(context, createdTempFile.absolutePath)
                             result
                         } catch (e: Exception) { "" }
                         finally { tempFile?.delete() }
                     }
-                if (extractedText.isNotEmpty()) {
+                if (extractedText == FILE_TOO_LARGE) {
+                    status = "✗ الملف أكبر من الحد المسموح (10 ميغابايت)"
+                } else if (extractedText.isNotEmpty()) {
                     text = extractedText
                     status = "✓ تم استخراج النص"
                 } else {

@@ -68,6 +68,15 @@ def test_plain_ingest(tmp_path):
     assert from_any(broken) == ""
 
 
+def test_ingest_rejects_oversized_input(tmp_path):
+    from core.ingest import MAX_INPUT_BYTES
+
+    oversized = tmp_path / "oversized.txt"
+    with oversized.open("wb") as target:
+        target.truncate(MAX_INPUT_BYTES + 1)
+    assert from_any(oversized) == ""
+
+
 def test_backup_roundtrip(tmp_path):
     import json
     from core.api import export_library, import_library

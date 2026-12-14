@@ -4,6 +4,9 @@ from pathlib import Path
 from xml.etree import ElementTree as ET
 
 SUPPORTED_EXTENSIONS = {".txt", ".md", ".html", ".htm", ".docx"}
+MAX_INPUT_BYTES = 10 * 1024 * 1024
+MAX_EXTRACTED_CHARS = 5_000_000
+_READ_CHUNK_CHARS = 64 * 1024
 _BLOCK_TAGS = {"address", "article", "blockquote", "div", "h1", "h2", "h3", "h4", "h5", "h6", "li", "p", "pre", "section", "tr"}
 _SKIP_TAGS = {"script", "style", "head", "noscript", "template"}
 _W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
@@ -22,7 +25,30 @@ def _tidy_extracted(text):
             blank = True
     while lines and not lines[-1]:
         lines.pop()
-    return "\n".join(lines)
+    result = "\n".join(lines)
+    if len(result) > MAX_EXTRACTED_CHARS:
+        raise ValueError("extracted text is too large")
+    return result
+
+
+def _check_input_size(path):
+    if path.stat().st_size > MAX_INPUT_BYTES:
+        raise ValueError("input file is too large")
+
+
+def _read_text(path, encoding, errors="strict"):
+    chunks = []
+    size = 0
+    with Path(path).open("r", encoding=encoding, errors=errors) as source:
+        while True:
+            chunk = source.read(_READ_CHUNK_CHARS)
+            if not chunk:
+                break
+            size += len(chunk)
+            if size > MAX_EXTRACTED_CHARS:
+                raise ValueError("text is too large")
+            chunks.append(chunk)
+    return "".join(chunks)
 
 
 class _HTMLText(HTMLParser):
@@ -70,10 +96,10 @@ class _HTMLText(HTMLParser):
 def from_txt(path):
     for enc in ("utf-8", "utf-8-sig", "windows-1256"):
         try:
-            return Path(path).read_text(encoding=enc).strip()
+            return _read_text(path, enc).strip()
         except UnicodeDecodeError:
             pass
-    return Path(path).read_text(encoding="utf-8", errors="replace").strip()
+    return _read_text(path, "utf-8", errors="replace").strip()
 
 
 def _paragraph_text(paragraph):
@@ -90,7 +116,10 @@ def _paragraph_text(paragraph):
 
 def from_docx(path):
     with zipfile.ZipFile(path) as docx:
-        root = ET.fromstring(docx.read("word/document.xml"))
+        member = docx.getinfo("word/document.xml")
+        if member.file_size > MAX_EXTRACTED_CHARS:
+            raise ValueError("document XML is too large")
+        root = ET.fromstring(docx.read(member))
     body = root.find(f"{_W}body")
     if body is None:
         return ""
@@ -119,7 +148,9 @@ def from_docx(path):
 
 def from_html(path):
     parser = _HTMLText()
-    parser.feed(Path(path).read_text(encoding="utf-8", errors="replace"))
+    with Path(path).open("r", encoding="utf-8", errors="replace") as source:
+        for chunk in iter(lambda: source.read(_READ_CHUNK_CHARS), ""):
+            parser.feed(chunk)
     parser.close()
     return _tidy_extracted("".join(parser.parts))
 
@@ -129,10 +160,11 @@ def from_any(path):
     if not p.exists() or p.suffix.lower() not in SUPPORTED_EXTENSIONS:
         return ""
     try:
+        _check_input_size(p)
         if p.suffix.lower() in {".txt", ".md"}:
             return from_txt(p)
         if p.suffix.lower() == ".docx":
             return from_docx(p)
         return from_html(p)
-    except (OSError, KeyError, ET.ParseError, zipfile.BadZipFile):
+    except (OSError, KeyError, ET.ParseError, ValueError, zipfile.BadZipFile):
         return ""
