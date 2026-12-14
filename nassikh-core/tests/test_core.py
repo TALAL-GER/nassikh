@@ -34,6 +34,39 @@ def test_plain_ingest(tmp_path):
     assert from_any(path) == "نص عربي واضح"
     assert from_any(tmp_path / "scan.pdf") == ""
 
+    html = tmp_path / "note.html"
+    html.write_text(
+        "<html><head><style>ignore</style></head><body>"
+        "<h1>عنوان</h1><p>فقرة مهمة</p><ul><li>عنصر</li></ul>"
+        "<table><tr><td>اسم</td><td>قيمة</td></tr></table>"
+        "</body></html>",
+        encoding="utf-8",
+    )
+    html_text = from_any(html)
+    assert "عنوان" in html_text and "فقرة مهمة" in html_text
+    assert "• عنصر" in html_text and "اسم" in html_text and "قيمة" in html_text
+
+    from zipfile import ZIP_DEFLATED, ZipFile
+    docx = tmp_path / "note.docx"
+    document_xml = """<?xml version="1.0" encoding="UTF-8"?>
+    <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+      <w:body>
+        <w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>عنوان DOCX</w:t></w:r></w:p>
+        <w:p><w:r><w:t>فقرة DOCX</w:t></w:r></w:p>
+        <w:tbl><w:tr><w:tc><w:p><w:r><w:t>اسم</w:t></w:r></w:p></w:tc>
+          <w:tc><w:p><w:r><w:t>قيمة</w:t></w:r></w:p></w:tc></w:tr></w:tbl>
+      </w:body>
+    </w:document>"""
+    with ZipFile(docx, "w", ZIP_DEFLATED) as archive:
+        archive.writestr("word/document.xml", document_xml)
+    docx_text = from_any(docx)
+    assert "عنوان DOCX" in docx_text and "فقرة DOCX" in docx_text
+    assert "اسم | قيمة" in docx_text
+
+    broken = tmp_path / "broken.docx"
+    broken.write_bytes(b"not a docx")
+    assert from_any(broken) == ""
+
 
 def test_backup_roundtrip(tmp_path):
     from core.api import export_library, import_library
