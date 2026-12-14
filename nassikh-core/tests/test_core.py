@@ -95,6 +95,26 @@ def test_backup_roundtrip(tmp_path):
     assert search_hybrid(db2, "قانوني")
 
 
+def test_folder_export_markdown_and_jsonl(tmp_path):
+    import json
+    from core.api import export_folder
+
+    db = open_db(tmp_path / "knowledge.db")
+    folder = create_folder(db, "سوابق")
+    add_text(db, folder, "النص الخام\n# مع زخرفة 😊", source="manual", title="سابقة أولى")
+
+    markdown = export_folder(db, folder, "md")
+    assert markdown.startswith("# سوابق")
+    assert "## 1. سابقة أولى" in markdown
+    assert "النص الخام\n# مع زخرفة 😊" in markdown
+
+    jsonl = export_folder(db, folder, "jsonl")
+    record = json.loads(jsonl)
+    assert record["folder"] == "سوابق"
+    assert record["original_text"] == "النص الخام\n# مع زخرفة 😊"
+    assert record["cleaned_text"]
+
+
 def test_backup_validation_and_atomic_restore(tmp_path):
     import json
     from core.api import import_library

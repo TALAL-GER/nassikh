@@ -85,6 +85,11 @@ object PythonBridge {
             .callAttr("export_library", connection).toString()
     }
 
+    fun exportFolder(context: Context, folderId: Int, format: String): String = withDb(context) { connection ->
+        Python.getInstance().getModule("core.api")
+            .callAttr("export_folder", connection, folderId, format).toString()
+    }
+
     fun importLibrary(context: Context, backupText: String): String = withDb(context) { connection ->
         Python.getInstance().getModule("core.api")
             .callAttr("import_library", connection, backupText).toString()

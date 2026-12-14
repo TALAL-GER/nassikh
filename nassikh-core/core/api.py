@@ -50,6 +50,42 @@ def export_document(db, doc_id, fmt="txt"):
     return doc["content"]
 
 
+def export_folder(db, folder_id, fmt="md"):
+    """يصدر تصنيفاً بصيغة Markdown المقروءة أو JSONL المناسبة للاستيراد."""
+    folder = db.execute("SELECT id,name FROM folders WHERE id=?", (folder_id,)).fetchone()
+    if not folder or fmt not in {"md", "jsonl"}:
+        return ""
+    rows = db.execute(
+        "SELECT id,title,content,cleaned,normalized,source,created_at,updated_at "
+        "FROM documents WHERE folder_id=? ORDER BY id",
+        (folder_id,),
+    ).fetchall()
+    if fmt == "jsonl":
+        records = []
+        for row in rows:
+            record = dict(row)
+            record["folder"] = folder["name"]
+            record["original_text"] = record["content"]
+            record["cleaned_text"] = record["cleaned"]
+            records.append(json.dumps(record, ensure_ascii=False, separators=(",", ":")))
+        return "\n".join(records) + ("\n" if records else "")
+
+    lines = [f"# {folder['name']}", "", f"عدد النصوص: {len(rows)}", ""]
+    for index, row in enumerate(rows, 1):
+        lines.extend([
+            f"## {index}. {row['title']}",
+            "",
+            f"المعرّف: {row['id']}",
+            f"المصدر: {row['source']}",
+            "",
+            row["content"],
+            "",
+            "---",
+            "",
+        ])
+    return "\n".join(lines).rstrip() + "\n"
+
+
 def export_library(db):
     """ينشئ نسخة محلية تحمل النص الخام والمنظف دون اتصال بالإنترنت."""
     documents = []

@@ -324,9 +324,49 @@ fun SettingsScreen() {
     var folders by remember { mutableStateOf<List<Map<String, Any>>>(emptyList()) }
     var newFolderName by remember { mutableStateOf("") }
     var status by remember { mutableStateOf("") }
+    var pendingExport by remember { mutableStateOf("") }
+    var pendingExportName by remember { mutableStateOf("") }
+
+    fun writePendingExport(uri: Uri?) {
+        if (uri == null) return
+        scope.launch {
+            val written = withContext(Dispatchers.IO) {
+                context.contentResolver.openOutputStream(uri)?.use { output ->
+                    output.write(pendingExport.toByteArray(Charsets.UTF_8))
+                } != null
+            }
+            status = if (written) "✓ تم تصدير التصنيف" else "✗ تعذر إنشاء ملف التصدير"
+            pendingExport = ""
+            pendingExportName = ""
+        }
+    }
+
     val saveBackup = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri: Uri? ->
         if (uri != null) scope.launch { withContext(Dispatchers.IO) { context.contentResolver.openOutputStream(uri)?.use { it.write(PythonBridge.exportLibrary(context).toByteArray(Charsets.UTF_8)) } }; status = "✓ تم حفظ النسخة الاحتياطية" }
     }
+    val saveMarkdown = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/markdown")) { uri ->
+        writePendingExport(uri)
+    }
+    val saveJsonl = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        writePendingExport(uri)
+    }
+
+    fun requestFolderExport(folder: Map<String, Any>, format: String) {
+        val folderId = folder["id"] as? Int ?: return
+        val safeName = folder["name"].toString().replace(Regex("[\\\\/:*?\"<>|]"), "_")
+        scope.launch {
+            pendingExport = withContext(Dispatchers.IO) { PythonBridge.exportFolder(context, folderId, format) }
+            pendingExportName = "nassikh-$safeName.${if (format == "md") "md" else "jsonl"}"
+            if (pendingExport.isBlank()) {
+                status = "✗ التصنيف غير موجود أو فارغ"
+            } else if (format == "md") {
+                saveMarkdown.launch(pendingExportName)
+            } else {
+                saveJsonl.launch(pendingExportName)
+            }
+        }
+    }
+
     val openBackup = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri != null) scope.launch {
             val text = withContext(Dispatchers.IO) { context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } ?: "" }
@@ -352,6 +392,18 @@ fun SettingsScreen() {
         }
         Text(status, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 8.dp))
         Spacer(Modifier.height(8.dp))
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) { items(folders) { folder -> Card(Modifier.fillMaxWidth()) { Text(folder["name"].toString(), Modifier.padding(16.dp)) } } }
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(folders) { folder ->
+                Card(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(12.dp)) {
+                        Text(folder["name"].toString(), style = MaterialTheme.typography.titleMedium)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            TextButton(onClick = { requestFolderExport(folder, "md") }) { Text("تصدير MD") }
+                            TextButton(onClick = { requestFolderExport(folder, "jsonl") }) { Text("تصدير JSONL") }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
