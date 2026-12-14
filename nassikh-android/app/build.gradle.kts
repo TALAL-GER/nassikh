@@ -4,6 +4,8 @@ plugins {
     id("com.chaquo.python")
 }
 
+val ciVersionCode = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
+
 android {
     namespace = "com.nassikh.app"
     compileSdk = 34
@@ -12,7 +14,7 @@ android {
         applicationId = "com.nassikh.app"
         minSdk = 24
         targetSdk = 34
-        versionCode = 1
+        versionCode = ciVersionCode
         versionName = "0.1"
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
     }

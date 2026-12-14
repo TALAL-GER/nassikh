@@ -32,21 +32,38 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 class MainActivity : ComponentActivity() {
+    private val sharedTextState = mutableStateOf<String?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        sharedTextState.value = textFromIntent(intent)
         PythonBridge.init(applicationContext)
         setContent {
             MaterialTheme {
-                MainScreen()
+                MainScreen(sharedText = sharedTextState.value)
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent?) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        sharedTextState.value = textFromIntent(intent)
+    }
+
+    private fun textFromIntent(intent: Intent?): String? {
+        if (intent?.action != Intent.ACTION_SEND || intent.type?.startsWith("text/") != true) return null
+        return intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()?.takeIf { it.isNotBlank() }
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun MainScreen() {
-    var selectedTab by remember { mutableIntStateOf(0) }
+fun MainScreen(sharedText: String? = null) {
+    var selectedTab by remember { mutableIntStateOf(if (sharedText != null) 1 else 0) }
+    LaunchedEffect(sharedText) {
+        if (!sharedText.isNullOrBlank()) selectedTab = 1
+    }
     
     Scaffold(
         topBar = { TopAppBar(title = { Text("ناسخ - قاعدة المعرفة") }) },
@@ -61,7 +78,7 @@ fun MainScreen() {
         Box(Modifier.padding(padding)) {
             when (selectedTab) {
                 0 -> SearchScreen()
-                1 -> AddScreen()
+                1 -> AddScreen(sharedText)
                 2 -> SettingsScreen()
             }
         }
@@ -160,10 +177,10 @@ fun SearchScreen() {
 // ═══════════════════════════ شاشة الإضافة ═══════════════════════════
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AddScreen() {
+fun AddScreen(sharedText: String? = null) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var text by remember { mutableStateOf("") }
+    var text by remember(sharedText) { mutableStateOf(sharedText.orEmpty()) }
     var folders by remember { mutableStateOf<List<Map<String, Any>>>(emptyList()) }
     var selectedFolderId by remember { mutableStateOf<Int?>(null) }
     var expanded by remember { mutableStateOf(false) }
@@ -204,6 +221,10 @@ fun AddScreen() {
                 }
             }
         }
+    }
+
+    LaunchedEffect(sharedText) {
+        if (!sharedText.isNullOrBlank()) status = "تم استلام النص. راجعه قبل الحفظ"
     }
 
     LaunchedEffect(Unit) {
