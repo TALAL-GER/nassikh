@@ -69,15 +69,42 @@ def test_plain_ingest(tmp_path):
 
 
 def test_backup_roundtrip(tmp_path):
+    import json
     from core.api import export_library, import_library
     db = open_db(tmp_path / "knowledge.db")
     folder = create_folder(db, "قوانين")
     add_text(db, folder, "نص قانوني محفوظ")
     backup = export_library(db)
+    payload = json.loads(backup)
+    assert payload["schema_version"] == 2
+    assert payload["counts"] == {"folders": 1, "documents": 1}
+    assert payload["backup_id"] and payload["created_at"]
+    assert payload["folders"][0]["documents"][0]["cleaned_text"] == "نص قانوني محفوظ"
     db2 = open_db(tmp_path / "restored.db")
     result = import_library(db2, backup)
     assert result["added"] == 1
     assert search_hybrid(db2, "قانوني")
+
+
+def test_backup_validation_and_atomic_restore(tmp_path):
+    import json
+    from core.api import import_library
+
+    db = open_db(tmp_path / "knowledge.db")
+    payload = {
+        "format": "nassikh-backup",
+        "schema_version": 2,
+        "folders": [
+            {"folder": "سيُلغى عند الفشل", "documents": [{"content": "نص أول"}]},
+            {"folder": "", "documents": [{"content": "نص ثان"}]},
+        ],
+    }
+    result = import_library(db, json.dumps(payload, ensure_ascii=False))
+    assert result["status"] == "invalid"
+    assert not db.execute("SELECT 1 FROM folders WHERE name=?", ("سيُلغى عند الفشل",)).fetchone()
+
+    invalid = import_library(db, "{not-json")
+    assert invalid["status"] == "invalid"
 
 
 def test_sqlite_connection_settings_and_duplicate_scope(tmp_path):

@@ -81,12 +81,14 @@ def close_db(db):
     if db is not None:
         db.close()
 
-def create_folder(db, name):
+def create_folder(db, name, commit=True):
     name = (name or "").strip()
     if not name: return None
     try:
         cur = db.execute("INSERT INTO folders(name,created_at) VALUES(?,?)", (name, _now()))
-        db.commit(); return cur.lastrowid
+        if commit:
+            db.commit()
+        return cur.lastrowid
     except sqlite3.IntegrityError:
         return None
 
@@ -96,7 +98,7 @@ def list_folders(db):
 def delete_folder(db, folder_id):
     cur = db.execute("DELETE FROM folders WHERE id=?", (folder_id,)); db.commit(); return cur.rowcount > 0
 
-def add_document(db, folder_id, content, source="manual", title=None, normalized=None):
+def add_document(db, folder_id, content, source="manual", title=None, normalized=None, commit=True):
     content = content or ""
     if not content.strip(): return "empty"
     if not db.execute("SELECT 1 FROM folders WHERE id=?", (folder_id,)).fetchone(): return "folder_not_found"
@@ -107,7 +109,9 @@ def add_document(db, folder_id, content, source="manual", title=None, normalized
     now = _now()
     cur = db.execute("""INSERT INTO documents(folder_id,title,content,cleaned,normalized,sha256,source,created_at,updated_at)
                        VALUES(?,?,?,?,?,?,?,?,?)""", (folder_id,title,content,cleaned,normalized or normalize_ar(cleaned),digest,source,now,now))
-    db.commit(); return str(cur.lastrowid)
+    if commit:
+        db.commit()
+    return str(cur.lastrowid)
 
 def get_document(db, doc_id):
     row = db.execute("""SELECT d.*, f.name AS folder_name FROM documents d
